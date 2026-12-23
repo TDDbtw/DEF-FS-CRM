@@ -1,15 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { dbAPI } from '../config/supabase';
+import ClosureNotice from '../components/ClosureNotice';
 import Modal from '../components/Modal';
 import CustomerDetailModal from '../components/CustomerDetailModal';
-import { Search, Plus } from 'lucide-react';
+import { Search, Plus, ChevronRight } from 'lucide-react';
 import { STATES, ACTIVE_DAYS, AT_RISK_DAYS } from '../config/constants';
 
 export default function Customers({ customers, fills, triggerToast, refreshData, userRole }) {
-  const [activeTab, setActiveTab] = useState('all'); // all, active, at-risk, churned
+  const [activeTab, setActiveTab] = useState('all');
+  const [noticeTime, setNoticeTime] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(0);
-  const pageSize = 10;
+  const pageSize = 20;
   
   // Modals state
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -25,64 +27,52 @@ export default function Customers({ customers, fills, triggerToast, refreshData,
   const [newState, setNewState] = useState('Tamil Nadu');
   const [newNotes, setNewNotes] = useState('');
 
-  // Helper: calculate customer status and stats
-  const getCustomerStatus = (cust) => {
-    const custFills = fills
-      .filter(f => (f.vehicle || '').toUpperCase() === (cust.vehicle || '').toUpperCase())
-      .sort((a, b) => new Date(b.ts) - new Date(a.ts));
-      
-    if (custFills.length === 0) {
-      return { status: 'new', daysSince: null, fillCount: 0, totalLitres: 0, totalRevenue: 0, lastFill: null };
+  const directory = useMemo(() => {
+    const fillStats = new Map();
+    for (const fill of fills) {
+      const key = fill.vehicle?.trim().toUpperCase();
+      if (!key) continue;
+      const stats = fillStats.get(key) || { fillCount: 0, totalLitres: 0, latest: 0 };
+      stats.fillCount += 1;
+      stats.totalLitres += Number(fill.litres) || 0;
+      const time = Date.parse(fill.ts);
+      if (time > stats.latest) stats.latest = time;
+      fillStats.set(key, stats);
     }
-    
-    const lastFill = custFills[0];
-    const diffMs = Date.now() - new Date(lastFill.ts).getTime();
-    const days = Math.floor(diffMs / 86400000);
-    return {
-      status: days <= ACTIVE_DAYS ? 'active' : days <= AT_RISK_DAYS ? 'at-risk' : 'churned',
-      daysSince: days,
-      fillCount: custFills.length,
-      lastFill: lastFill,
-      totalLitres: custFills.reduce((sum, f) => sum + (f.litres || 0), 0),
-      totalRevenue: custFills.reduce((sum, f) => sum + (f.final || 0), 0)
-    };
-  };
 
-  // Filter customers
-  const filteredCustomers = customers.filter(c => {
-    // 1. Tab filter
-    const stats = getCustomerStatus(c);
-    if (activeTab === 'active' && stats.status !== 'active' && stats.status !== 'new') return false;
-    if (activeTab === 'at-risk' && stats.status !== 'at-risk') return false;
-    if (activeTab === 'churned' && stats.status !== 'churned') return false;
+    const now = Date.now();
+    return customers.map(customer => {
+      const history = fillStats.get(customer.vehicle?.trim().toUpperCase());
+      const daysSince = history?.latest ? Math.max(0, Math.floor((now - history.latest) / 86400000)) : null;
+      const status = daysSince === null ? 'new'
+        : daysSince <= ACTIVE_DAYS ? 'active'
+        : daysSince <= AT_RISK_DAYS ? 'at-risk' : 'churned';
+      return {
+        customer,
+        stats: { ...history, fillCount: history?.fillCount ?? 0, daysSince, status },
+      };
+    }).sort((a, b) => (a.stats.daysSince ?? Infinity) - (b.stats.daysSince ?? Infinity));
+  }, [customers, fills]);
 
-    // 2. Search query filter
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      const matchVeh = c.vehicle.toLowerCase().includes(q);
-      const matchName = c.name.toLowerCase().includes(q);
-      const matchComp = (c.company || '').toLowerCase().includes(q);
-      const matchPhone = (c.phone || '').includes(q);
-      return matchVeh || matchName || matchComp || matchPhone;
-    }
-    
-    return true;
-  }).sort((a, b) => {
-    // Sort: newest fills first, then new customers
-    const statsA = getCustomerStatus(a);
-    const statsB = getCustomerStatus(b);
-    if (statsA.daysSince === null) return 1;
-    if (statsB.daysSince === null) return -1;
-    return statsA.daysSince - statsB.daysSince;
+  const tabs = [
+    ['all', 'All'],
+    ['active', 'Active'],
+    ['due', 'Due for refill'],
+    ['at-risk', 'At risk'],
+    ['churned', 'Inactive'],
+    ['new', 'New'],
+  ];
+  const query = searchQuery.trim().toLowerCase();
+  const filteredCustomers = directory.filter(({ customer, stats }) => {
+    if (activeTab !== 'all' && activeTab !== stats.status) return false;
+    return !query || [customer.vehicle, customer.name, customer.company, customer.phone]
+      .some(value => String(value ?? '').toLowerCase().includes(query));
   });
 
   const handleOpenDetail = (cust) => {
     setSelectedCust(cust);
     setDetailModalOpen(true);
   };
-
-  // Reset to first page when filters/tabs/search change
-  useEffect(() => { setPage(0); }, [activeTab, searchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / pageSize));
   const pagedCustomers = filteredCustomers.slice(page * pageSize, (page + 1) * pageSize);
@@ -135,7 +125,7 @@ export default function Customers({ customers, fills, triggerToast, refreshData,
       <div className="page-header">
         <div>
           <div className="page-title">Customers</div>
-          <div className="page-sub">{filteredCustomers.length} registered customers</div>
+          <div className="page-sub">{customers.length} registered customers</div>
         </div>
         <button className="btn btn-primary" onClick={() => setAddModalOpen(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <Plus size={16} />
@@ -143,146 +133,139 @@ export default function Customers({ customers, fills, triggerToast, refreshData,
         </button>
       </div>
 
-      <div className="tabs">
-        <button className={`tab ${activeTab === 'all' ? 'active' : ''}`} onClick={() => setActiveTab('all')}>All</button>
-        <button className={`tab ${activeTab === 'active' ? 'active' : ''}`} onClick={() => setActiveTab('active')}>Active</button>
-        <button className={`tab ${activeTab === 'at-risk' ? 'active' : ''}`} onClick={() => setActiveTab('at-risk')}>At Risk</button>
-        <button className={`tab ${activeTab === 'churned' ? 'active' : ''}`} onClick={() => setActiveTab('churned')}>Inactive</button>
+      <div className="tabs customer-directory-tabs" aria-label="Customer filters">
+        {tabs.map(([value, label]) => (
+          <button type="button" key={value} className={`tab ${activeTab === value ? 'active' : ''}`}
+            aria-pressed={activeTab === value} onClick={() => {
+              setPage(0);
+              if (value === 'due') setNoticeTime(Date.now());
+              setActiveTab(value);
+            }}>
+            {label}
+            {value !== 'due' && <span className="customer-tab-count">
+              {value === 'all' ? customers.length : directory.filter(({ stats }) => stats.status === value).length}
+            </span>}
+          </button>
+        ))}
       </div>
 
-      <div className="search-bar">
-        <Search size={16} className="search-icon" />
-        <input 
-          type="text" 
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search by name, vehicle number, company..." 
-        />
-      </div>
-
-      <div className="customer-list">
-        {filteredCustomers.length === 0 ? (
-          <div className="card card-pad" style={{ textAlign: 'center', color: 'var(--text-3)' }}>
-            No customers found matching this criteria.
-          </div>
-        ) : (
-          pagedCustomers.map(c => {
-            const stats = getCustomerStatus(c);
-            let statusColor = 'dot-ok';
-            let statusText = 'New Customer';
-
-            if (stats.status === 'active') {
-              statusColor = 'dot-ok';
-              statusText = stats.daysSince === 0 ? 'Filled today' : `${stats.daysSince}d ago`;
-            } else if (stats.status === 'at-risk') {
-              statusColor = 'dot-warn';
-              statusText = `${stats.daysSince}d ago`;
-            } else if (stats.status === 'churned') {
-              statusColor = 'dot-hp'; // HP red represents inactive/danger
-              statusText = `${stats.daysSince}d ago`;
-            }
-
-            return (
-              <div 
-                key={c.id} 
-                className={`customer-card ${stats.status === 'at-risk' ? 'at-risk' : stats.status === 'churned' ? 'churned' : ''}`}
-                onClick={() => handleOpenDetail(c)}
-              >
-                <div className="cc-top">
-                  <div>
-                    <div className="cc-name">{c.name}</div>
-                    <div className="cc-company">{c.company || '—'} · {c.state}</div>
-                  </div>
-                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div style={{ fontFamily: 'var(--mono)', fontSize: '12px', fontWeight: '600', color: 'var(--text-2)' }}>{c.vehicle}</div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-3)', marginTop: '2px' }}>{c.phone || ''}</div>
-                  </div>
-                </div>
-                <div className="cc-meta">
-                  <div className="cc-meta-item">
-                    <span className={`dot ${statusColor}`}></span>
-                    {statusText}
-                  </div>
-                  <div className="cc-meta-item">🔢 {stats.fillCount} fill{stats.fillCount !== 1 ? 's' : ''}</div>
-                  {stats.totalLitres > 0 && (
-                    <div className="cc-meta-item">⛽ {stats.totalLitres.toFixed(1)}L total</div>
-                  )}
-                  {stats.totalRevenue > 0 && (
-                    <div className="cc-meta-item">₹{stats.totalRevenue.toLocaleString('en-IN')}</div>
-                  )}
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      {filteredCustomers.length > 0 && totalPages > 1 && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 4px 0' }}>
-          <span style={{ fontSize: '11px', color: 'var(--text-3)', fontWeight: '500' }}>
-            {filteredCustomers.length === 0
-              ? 'No entries'
-              : `${page * pageSize + 1}–${Math.min((page + 1) * pageSize, filteredCustomers.length)} of ${filteredCustomers.length}`}
-          </span>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '2px',
-              padding: '2px',
-              borderRadius: '20px',
-              background: 'var(--bg)',
-              height: '26px',
-            }}
-          >
-            <div
-              onClick={page > 0 ? () => setPage(p => p - 1) : undefined}
-              style={{
-                padding: '3px 8px',
-                borderRadius: '20px',
-                cursor: page > 0 ? 'pointer' : 'default',
-                fontSize: '10px',
-                fontWeight: '600',
-                letterSpacing: '0.3px',
-                textTransform: 'uppercase',
-                color: page > 0 ? 'var(--text-2)' : 'var(--text-4)',
-                transition: 'color 0.2s',
-                userSelect: 'none',
+      {activeTab === 'due' ? (
+        <ClosureNotice customers={customers} fills={fills} noticeTime={noticeTime} />
+      ) : (
+        <>
+          <div className="search-bar">
+            <Search size={16} className="search-icon" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={event => {
+                setSearchQuery(event.target.value);
+                setPage(0);
               }}
-            >Prev</div>
-            {Array.from({ length: totalPages }, (_, i) => (
+              aria-label="Search customers"
+              placeholder="Search name, truck, company or phone"
+            />
+          </div>
+
+          <div className="customer-directory">
+            {filteredCustomers.length === 0 ? (
+              <div className="card-pad">No customers match your filters.</div>
+            ) : pagedCustomers.map(({ customer: c, stats }) => {
+              const statusColor = { new: 'dot-muted', active: 'dot-ok', 'at-risk': 'dot-warn', churned: 'dot-hp' }[stats.status];
+              const lastFill = stats.daysSince === null ? 'No fills yet'
+                : stats.daysSince === 0 ? 'Filled today' : `${stats.daysSince} days ago`;
+
+              return (
+                <button type="button" key={c.id} className="customer-directory-row"
+                  onClick={() => handleOpenDetail(c)}>
+                  <span>
+                    <strong>{c.name}</strong>
+                    <span className="customer-directory-secondary">{[c.company, c.state].filter(Boolean).join(' · ')}</span>
+                  </span>
+                  <span>
+                    <strong className="customer-directory-vehicle">{c.vehicle}</strong>
+                    <span className="customer-directory-secondary">{c.phone}</span>
+                  </span>
+                  <span className="customer-directory-status"><span className={`dot ${statusColor}`} />{lastFill}</span>
+                  <span className="customer-directory-secondary">
+                    {stats.fillCount} {stats.fillCount === 1 ? 'fill' : 'fills'}
+                    {stats.totalLitres > 0 && ` · ${stats.totalLitres.toFixed(1)} L`}
+                  </span>
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+
+          {filteredCustomers.length > 0 && totalPages > 1 && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 4px 0' }}>
+              <span style={{ fontSize: '11px', color: 'var(--text-3)', fontWeight: '500' }}>
+                {filteredCustomers.length === 0
+                  ? 'No entries'
+                  : `${page * pageSize + 1}–${Math.min((page + 1) * pageSize, filteredCustomers.length)} of ${filteredCustomers.length}`}
+              </span>
               <div
-                key={i}
-                onClick={() => setPage(i)}
                 style={{
-                  padding: '3px 10px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '2px',
+                  padding: '2px',
                   borderRadius: '20px',
-                  cursor: 'pointer',
-                  fontSize: '10px',
-                  fontWeight: '700',
-                  color: i === page ? '#fff' : 'var(--text-3)',
-                  background: i === page ? 'var(--cb)' : 'transparent',
-                  transition: 'all 0.2s',
+                  background: 'var(--bg)',
+                  height: '26px',
                 }}
-              >{i + 1}</div>
-            ))}
-            <div
-              onClick={page < totalPages - 1 ? () => setPage(p => p + 1) : undefined}
-              style={{
-                padding: '3px 8px',
-                borderRadius: '20px',
-                cursor: page < totalPages - 1 ? 'pointer' : 'default',
-                fontSize: '10px',
-                fontWeight: '600',
-                letterSpacing: '0.3px',
-                textTransform: 'uppercase',
-                color: page < totalPages - 1 ? 'var(--text-2)' : 'var(--text-4)',
-                transition: 'color 0.2s',
-                userSelect: 'none',
-              }}
-            >Next</div>
-          </div>
-        </div>
+              >
+                <div
+                  onClick={page > 0 ? () => setPage(p => p - 1) : undefined}
+                  style={{
+                    padding: '3px 8px',
+                    borderRadius: '20px',
+                    cursor: page > 0 ? 'pointer' : 'default',
+                    fontSize: '10px',
+                    fontWeight: '600',
+                    letterSpacing: '0.3px',
+                    textTransform: 'uppercase',
+                    color: page > 0 ? 'var(--text-2)' : 'var(--text-4)',
+                    transition: 'color 0.2s',
+                    userSelect: 'none',
+                  }}
+                >Prev</div>
+                {Array.from({ length: totalPages }, (_, i) => (
+                  <div
+                    key={i}
+                    onClick={() => setPage(i)}
+                    style={{
+                      padding: '3px 10px',
+                      borderRadius: '20px',
+                      cursor: 'pointer',
+                      fontSize: '10px',
+                      fontWeight: '700',
+                      color: i === page ? '#fff' : 'var(--text-3)',
+                      background: i === page ? 'var(--cb)' : 'transparent',
+                      transition: 'all 0.2s',
+                    }}
+                  >{i + 1}</div>
+                ))}
+                <div
+                  onClick={page < totalPages - 1 ? () => setPage(p => p + 1) : undefined}
+                  style={{
+                    padding: '3px 8px',
+                    borderRadius: '20px',
+                    cursor: page < totalPages - 1 ? 'pointer' : 'default',
+                    fontSize: '10px',
+                    fontWeight: '600',
+                    letterSpacing: '0.3px',
+                    textTransform: 'uppercase',
+                    color: page < totalPages - 1 ? 'var(--text-2)' : 'var(--text-4)',
+                    transition: 'color 0.2s',
+                    userSelect: 'none',
+                  }}
+                >Next</div>
+              </div>
+            </div>
+          )}
+
+        </>
       )}
 
       {/* Add Customer Modal */}

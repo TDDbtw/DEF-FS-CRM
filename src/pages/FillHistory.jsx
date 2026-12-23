@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Download, Calendar, X, ChevronLeft, ChevronRight, Filter } from 'lucide-react';
+import { Download, Calendar, X, ChevronLeft, ChevronRight, Filter, Search } from 'lucide-react';
 import { MACHINES } from '../config/machines';
 import { EMPLOYEE_INITIALS, SHIFT_START, SHIFT_NAME_A, SHIFT_NAME_B } from '../config/constants';
 import { getFillShift, getShiftDay, fmtDate, getTodayShiftDay } from '../config/shiftDay';
@@ -52,6 +52,7 @@ export default function FillHistory({ fills, triggerToast, customers = [], refre
   const [selectedBill, setSelectedBill] = useState('all');
   const [showCustom, setShowCustom] = useState(false);
   const [activePreset, setActivePreset] = useState('Today');
+  const [searchQuery, setSearchQuery] = useState('');
   const [includeTimeColumn, setIncludeTimeColumn] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -79,7 +80,10 @@ export default function FillHistory({ fills, triggerToast, customers = [], refre
 
   const sortedFills = [...fills].sort((a, b) => new Date(b.ts) - new Date(a.ts));
 
+  const query = searchQuery.trim().toLowerCase();
   const filteredFills = sortedFills.filter(f => {
+    if (query && ![f.vehicle, f.driver, f.company, f.driver_ph]
+      .some(value => String(value ?? '').toLowerCase().includes(query))) return false;
     // Shift-aware boundaries: a "day" runs from SHIFT_START to next-day SHIFT_START.
     const from = dateFrom ? new Date(dateFrom + `T${String(SHIFT_START).padStart(2, '0')}:00:00`) : null;
     const toBase = dateTo ? new Date(dateTo + `T${String(SHIFT_START).padStart(2, '0')}:00:00`) : null;
@@ -118,6 +122,8 @@ export default function FillHistory({ fills, triggerToast, customers = [], refre
   const handlePreset = (fn, label) => { const { from, to } = fn(); setDateFrom(from); setDateTo(to); setActivePreset(label); };
 
   const clearFilters = () => {
+    setSearchQuery('');
+    setPage(0);
     setDateFrom(todayStr);
     setDateTo(todayStr);
     setSelectedMachine('all');
@@ -130,7 +136,7 @@ export default function FillHistory({ fills, triggerToast, customers = [], refre
   };
 
   const isDefaultRange = dateFrom === todayStr && dateTo === todayStr;
-  const hasFilters = !isDefaultRange || selectedMachine !== 'all' || selectedEmployee !== 'all' || selectedType !== 'all' || selectedShift !== 'all' || selectedBill !== 'all';
+  const hasFilters = Boolean(query) || !isDefaultRange || selectedMachine !== 'all' || selectedEmployee !== 'all' || selectedType !== 'all' || selectedShift !== 'all' || selectedBill !== 'all';
 
   const exportXLSX = () => {
     if (filteredFills.length === 0) return;
@@ -261,6 +267,16 @@ export default function FillHistory({ fills, triggerToast, customers = [], refre
             Export CSV
           </button>
         </div>
+      </div>
+
+      <div className="search-bar">
+        <Search size={16} className="search-icon" />
+        <input type="search" value={searchQuery} aria-label="Search fill history"
+          placeholder="Search truck, driver, company or phone"
+          onChange={event => {
+            setSearchQuery(event.target.value);
+            setPage(0);
+          }} />
       </div>
 
       {/* Filter card */}
@@ -443,93 +459,68 @@ export default function FillHistory({ fills, triggerToast, customers = [], refre
                 : 'No records match the selected filters.'}
             </div>
           ) : (
-            <table id="history-table">
+            <table id="history-table" className="fill-history-table">
               <thead>
                 <tr>
-                  <th>Date &amp; Time</th>
-                  <th>Type</th>
-                  <th>Employee</th>
-                  <th>Bill</th>
-                  <th>Machine</th>
-                  <th>Driver</th>
-                  <th>Truck No</th>
-                  <th>Customer</th>
-                  <th>Mob</th>
-                  <th>Litres</th>
-                  <th>Amount</th>
-                  <th>Discount</th>
-                  <th>Final Collect</th>
-                  <th>Payment</th>
-                  <th>Remarks</th>
+                  <th scope="col">Truck / Driver</th>
+                  <th scope="col">Date / Time</th>
+                  <th scope="col">Machine / Type</th>
+                  <th scope="col">Liters</th>
+                  <th scope="col">Collected</th>
+                  <th scope="col">Details</th>
                 </tr>
               </thead>
               <tbody id="history-body">
-                {pagedFills.map((f) => (
-                  <tr
-                    key={f.id}
-                    onClick={() => { setSelectedFill(f); setFillDetailOpen(true); }}
-                    style={{ cursor: 'pointer', transition: 'background 0.15s' }}
-                    onMouseEnter={e => e.currentTarget.style.background = 'var(--bg)'}
-                    onMouseLeave={e => e.currentTarget.style.background = ''}
-                  >
-                    <td style={{ fontSize: '11px', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>
-                      {new Date(f.ts).toLocaleString('en-IN', {
-                        day: 'numeric', month: 'short',
-                        hour: '2-digit', minute: '2-digit',
-                      })}
-                    </td>
-                    <td>
-                      <span style={{
-                        fontSize: '10px', fontWeight: '600', padding: '2px 6px', borderRadius: '10px', whiteSpace: 'nowrap',
-                        background: (f.entry_type || 'sale') === 'sale' ? 'var(--ok-soft)' : (f.entry_type || 'sale') === 'test' ? 'var(--hp-soft)' : 'var(--warn-soft)',
-                        color:      (f.entry_type || 'sale') === 'sale' ? 'var(--ok)'      : (f.entry_type || 'sale') === 'test' ? 'var(--hp)'      : 'var(--warn)',
-                      }}>
-                        {(f.entry_type || 'sale') === 'sale' ? 'Sale' : (f.entry_type || 'sale') === 'test' ? 'Test' : 'Spill'}
-                      </span>
-                    </td>
-                    <td>{f.employee}</td>
-                    <td style={{ fontSize: '11px', fontWeight: '500', color: (f.bill_type || 'gst') === 'gst' ? 'var(--ok)' : 'var(--text-3)' }}>
-                      {f.bill_type ? ((f.bill_type || 'gst') === 'gst' ? 'GST bill' : 'non GST') : '—'}
-                    </td>
-                    <td>
-                      <span className={f.machine === 'hp' ? 'pill-hp' : f.machine === 'cb' ? 'pill-cb' : 'pill-warn'}>
-                        {MACHINES[f.machine]?.name || f.machine.toUpperCase()}
-                      </span>
-                    </td>
-                    <td>{f.driver}</td>
-                    <td className="mono" style={{ fontSize: '11px', fontWeight: '600' }}>
-                      <span
-                        onClick={(e) => { e.stopPropagation(); handleVehicleClick(f.vehicle); }}
-                        style={{
-                          cursor: findCustomer(f.vehicle) ? 'pointer' : 'default',
-                          color: findCustomer(f.vehicle) ? 'var(--cb)' : 'inherit',
-                          fontWeight: '600',
-                          textDecoration: 'none',
-                          borderBottom: findCustomer(f.vehicle) ? '1px dashed var(--cb-mid)' : 'none',
-                        }}
-                        title={findCustomer(f.vehicle) ? 'View customer details' : undefined}
-                      >
-                        {f.vehicle}
-                      </span>
-                    </td>
-                    <td style={{ color: 'var(--text-2)' }}>{f.company || '—'}</td>
-                    <td style={{ fontSize: '11px', fontFamily: 'var(--mono)', color: 'var(--text-2)' }}>{f.driver_ph || '—'}</td>
-                    <td className="mono">{f.litres}L</td>
-                    <td className="mono">₹{(f.actual || 0).toLocaleString('en-IN')}</td>
-                    <td className="mono" style={{ color: 'var(--text-3)' }}>−₹{f.discount || 0}</td>
-                    <td className="mono" style={{ fontWeight: '600' }}>₹{(f.final || 0).toLocaleString('en-IN')}</td>
-                    <td style={{ fontSize: '12px' }}>
-                      {f.payment === 'Cash + GPay'
-                        ? `Cash ₹${(f.split_cash || 0).toLocaleString('en-IN')} + GPay ₹${(f.split_gpay || 0).toLocaleString('en-IN')}`
-                        : f.payment === 'GPay + Cash Discount'
-                        ? `GPay ₹${(f.split_gpay || 0).toLocaleString('en-IN')} (cash −₹${(f.split_cash || 0).toLocaleString('en-IN')})`
-                        : f.payment}
-                    </td>
-                    <td style={{ fontSize: '11px', color: 'var(--text-3)', whiteSpace: 'normal', wordBreak: 'break-word', minWidth: '120px' }}>
-                      {f.notes || '—'}
-                    </td>
-                  </tr>
-                ))}
+                {pagedFills.map(f => {
+                  const customer = findCustomer(f.vehicle);
+                  const type = { sale: 'Sale', test: 'Test', spillage: 'Spill' }[f.entry_type || 'sale'] || f.entry_type;
+                  const timestamp = new Date(f.ts);
+                  return (
+                    <tr key={f.id} onClick={() => { setSelectedFill(f); setFillDetailOpen(true); }}>
+                      <td data-label="Truck">
+                        {customer ? (
+                          <button type="button" className="history-truck"
+                            aria-label={`Open truck history for ${f.vehicle}`}
+                            onClick={event => {
+                              event.stopPropagation();
+                              handleVehicleClick(f.vehicle);
+                            }}>{f.vehicle}</button>
+                        ) : <strong className="mono">{f.vehicle || '—'}</strong>}
+                        <span className="history-secondary">{[f.driver, f.company].filter(Boolean).join(' · ')}</span>
+                      </td>
+                      <td data-label="Date">
+                        {timestamp.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                        <span className="history-secondary">{timestamp.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
+                      </td>
+                      <td data-label="Machine">
+                        <span className={f.machine === 'hp' ? 'pill-hp' : f.machine === 'cb' ? 'pill-cb' : 'pill-warn'}>
+                          {MACHINES[f.machine]?.name || f.machine?.toUpperCase() || '—'}
+                        </span>
+                        <span className="history-secondary">{type}</span>
+                      </td>
+                      <td data-label="Liters" className="mono">{f.litres} L</td>
+                      <td data-label="Collected">
+                        <strong className="mono">₹{(f.final || 0).toLocaleString('en-IN')}</strong>
+                        <span className="history-secondary">
+                          {f.payment === 'Cash + GPay'
+                            ? `Cash ₹${(f.split_cash || 0).toLocaleString('en-IN')} + GPay ₹${(f.split_gpay || 0).toLocaleString('en-IN')}`
+                            : f.payment === 'GPay + Cash Discount'
+                            ? `GPay ₹${(f.split_gpay || 0).toLocaleString('en-IN')} · Cash discount ₹${(f.split_cash || 0).toLocaleString('en-IN')}`
+                            : f.payment}
+                        </span>
+                      </td>
+                      <td>
+                        <button type="button" className="btn btn-sm btn-outline"
+                          aria-label={f.vehicle ? `View fill details for ${f.vehicle}` : 'View fill details'}
+                          onClick={event => {
+                            event.stopPropagation();
+                            setSelectedFill(f);
+                            setFillDetailOpen(true);
+                          }}>View</button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
