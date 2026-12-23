@@ -3,6 +3,7 @@ import { MACHINES } from '../config/machines';
 import { dbAPI } from '../config/supabase';
 import { Search, RotateCcw } from 'lucide-react';
 import { GST_MULTIPLIER, GST_HALF, GST_RATE, STATES, SHIFT_NAME_A, SHIFT_NAME_B } from '../config/constants';
+import { getAdblueMileage, isSale } from '../config/adblueMileage';
 import { getShiftType } from '../config/shiftDay';
 
 export default function FillEntry({ currentUser, triggerToast, refreshData, customers, fills, overrides }) {
@@ -55,6 +56,15 @@ export default function FillEntry({ currentUser, triggerToast, refreshData, cust
     ? fills.filter(f => (f.vehicle || '').toUpperCase() === vehicle.toUpperCase())
         .sort((a, b) => new Date(b.ts) - new Date(a.ts))[0]
     : null;
+
+  const vehicleKey = vehicle.trim().toUpperCase();
+  const previousSale = entryType === 'sale' && vehicleKey
+    ? fills.find(fill =>
+        isSale(fill) &&
+        (fill.vehicle || '').trim().toUpperCase() === vehicleKey
+      )
+    : null;
+  const adblueMileage = getAdblueMileage(previousSale?.odo, odo, litres);
 
   const L = parseFloat(litres) || 0;
   const currentMachine = MACHINES[selectedMachine];
@@ -519,6 +529,12 @@ export default function FillEntry({ currentUser, triggerToast, refreshData, cust
                   onChange={(e) => setOdo(e.target.value)}
                   placeholder="km"
                 />
+                {adblueMileage !== null && (
+                  <small aria-live="polite">
+                    Estimated AdBlue mileage: {adblueMileage.kmPerLitre.toLocaleString('en-IN', { maximumFractionDigits: 2 })} km/L
+                    {' '}({adblueMileage.distance.toLocaleString('en-IN')} km ÷ {Number(litres).toLocaleString('en-IN')} L added now, assuming the same tank level)
+                  </small>
+                )}
               </div>
               <div className="fg">
                 <label>State</label>

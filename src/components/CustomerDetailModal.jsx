@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Modal from './Modal';
 import FillDetailsModal from './FillDetailsModal';
+import { getAdblueMileage, isSale } from '../config/adblueMileage';
 import { MACHINES } from '../config/machines';
 import { MapPin, Phone, BookOpen, Calendar, HelpCircle, Edit3 } from 'lucide-react';
 import { STATES, ACTIVE_DAYS, AT_RISK_DAYS } from '../config/constants';
@@ -182,6 +183,8 @@ export default function CustomerDetailModal({ customer, isOpen, onClose, fills, 
         const kmSince = f.odo && prev && prev.odo && parseFloat(f.odo) > parseFloat(prev.odo)
           ? parseFloat(f.odo) - parseFloat(prev.odo)
           : null;
+        const previousSale = custFills.slice(i + 1).find(isSale);
+        const mileage = isSale(f) ? getAdblueMileage(previousSale?.odo, f.odo, f.litres) : null;
         return (
         <div key={f.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--border)', fontSize: '12px', cursor: 'pointer', borderRadius: '6px', margin: '0 -6px', paddingLeft: '6px', paddingRight: '6px', transition: 'background 0.15s' }}
           onClick={() => { setSelectedFill(f); setFillDetailOpen(true); }}
@@ -205,6 +208,11 @@ export default function CustomerDetailModal({ customer, isOpen, onClose, fills, 
                     <span style={{ color: 'var(--text-3)', marginLeft: '8px' }}>
                       +{kmSince.toLocaleString('en-IN')} km since last
                     </span>
+                  )}
+                  {mileage && (
+                    <div title="Assumes both fills ended at the same tank level">
+                      Estimated AdBlue mileage: {mileage.kmPerLitre.toLocaleString('en-IN', { maximumFractionDigits: 2 })} km/L
+                    </div>
                   )}
                 </div>
               )}
